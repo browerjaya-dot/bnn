@@ -64,7 +64,7 @@ LINK_WEIGHTS = {
 
 CLUSTER_MIN_WEIGHT = 50  # Includes Conjunction / Exchange (100%), Trine (75%), Opposition (50%)
 
-# Full orbital periods in years for degree-adjusted BNN progression
+# Full orbital periods in years (Jupiter 12y -> 1.0y/sign, Saturn 30y -> 2.5y/sign, Nodes custom default 18y -> 1.5y/sign)
 ORBITAL_PERIOD_YEARS = {
     "Jupiter": 12.0,
     "Saturn": 30.0,
@@ -473,29 +473,52 @@ def compute_progressed_sign(
     natal_data: dict,
     planet_name: str,
     age_years: float,
-    use_degree_adjusted: bool = True,
+    use_degree_adjusted: bool = False,
     nodal_cycle_years: float = 18.0,
-) -> tuple[int, str]:
+) -> tuple[int, str, str]:
+    """
+    Compute the active progressed sign index, reason note, and direction label.
+
+    Default (use_degree_adjusted=False — standard BNN whole-sign progression):
+      - Uses full-sign blocks: period / 12 years per sign
+        (Jupiter: 12y -> 1.00y/sign, Saturn: 30y -> 2.50y/sign,
+        Rahu/Ketu: nodal_cycle_years -> default 1.50y/sign)
+      - Always moves forward (+1 sign per block). If natal Jupiter is retrograde,
+        starts 1 sign behind (12th from natal Jupiter) for age 0-1 and then moves forward.
+
+    Optional (use_degree_adjusted=True — macro degree-adjusted pacing):
+      - Adjusts exit from the natal sign by natal degree and steps backward
+        for Rahu/Ketu or retrograde natal planets.
+    """
     natal_sign = natal_data["sign_idx"]
     natal_deg = natal_data["degree"]
-    is_retro_dir = planet_name in ("Rahu", "Ketu") or natal_data["retro"]
-    step_dir = -1 if is_retro_dir else 1
-    dir_label = "backward (retrograde/node)" if step_dir == -1 else "forward (direct)"
-
-    if not use_degree_adjusted:
-        steps = int(age_years // 1.0)
-        idx = (natal_sign + step_dir * steps) % 12
-        return idx, f"Progression active (1y/sign, {dir_label}, age {age_years:.1f}y)"
-
     if planet_name in ("Rahu", "Ketu"):
         period = float(nodal_cycle_years)
     else:
         period = ORBITAL_PERIOD_YEARS.get(planet_name, 12.0)
+    years_per_sign = period / 12.0
 
+    if not use_degree_adjusted:
+        start_sign = natal_sign
+        start_note = ""
+        if planet_name == "Jupiter" and natal_data["retro"]:
+            start_sign = (natal_sign - 1) % 12
+            start_note = ", R start 12th"
+        steps = int(age_years // years_per_sign)
+        idx = (start_sign + steps) % 12
+        dir_label = "Forward (12th start, R)" if start_note else "Forward (whole-sign)"
+        note = (
+            f"Whole-sign progression active "
+            f"({period:g}y cycle, {years_per_sign:.2f}y/sign, forward{start_note}, age {age_years:.1f}y)"
+        )
+        return idx, note, dir_label
+
+    is_retro_dir = planet_name in ("Rahu", "Ketu") or natal_data["retro"]
+    step_dir = -1 if is_retro_dir else 1
+    dir_label = "Backward (R/Node)" if step_dir == -1 else "Forward (D)"
     deg_per_year = 360.0 / period
     rem_deg_in_natal = natal_deg if step_dir == -1 else (30.0 - natal_deg)
     years_to_leave_natal = rem_deg_in_natal / deg_per_year
-    years_per_sign = period / 12.0
 
     if age_years < years_to_leave_natal:
         idx = natal_sign
@@ -511,14 +534,14 @@ def compute_progressed_sign(
             f"Degree-adjusted progression active "
             f"({period:g}y cycle, {years_per_sign:.2f}y/sign, {dir_label})"
         )
-    return idx, note
+    return idx, note, dir_label
 
 
 def build_progression_overview(
     natal_chart: dict,
     birth_date: date,
     event_date: date,
-    use_degree_adjusted: bool = True,
+    use_degree_adjusted: bool = False,
     nodal_cycle_years: float = 18.0,
 ) -> list[dict]:
     age_years = max(0.0, (event_date - birth_date).days / 365.2425)
@@ -527,7 +550,7 @@ def build_progression_overview(
 
     for planet, pdata in natal_chart.items():
         natal_idx = pdata["sign_idx"]
-        prog_idx, _ = compute_progressed_sign(
+        prog_idx, _, direction = compute_progressed_sign(
             pdata,
             planet,
             age_years,
@@ -536,11 +559,6 @@ def build_progression_overview(
         )
         rel_self_house = ((prog_idx - natal_idx) % 12) + 1
         rel_jup_house = ((prog_idx - jup_sign_idx) % 12) + 1
-        direction = (
-            "Backward (R/Node)"
-            if (planet in ("Rahu", "Ketu") or pdata["retro"])
-            else "Forward (D)"
-        )
         rows.append(
             {
                 "Planet": planet,
@@ -650,11 +668,11 @@ def compute_impacted_signs(
     birth_date: date,
     event_date: date,
     close_orb_deg: float = 3.0,
-    use_degree_adjusted: bool = True,
+    use_degree_adjusted: bool = False,
     nodal_cycle_years: float = 18.0,
 ) -> list[dict]:
     age_years = max(0.0, (event_date - birth_date).days / 365.2425)
-    prog_sign_idx, prog_note = compute_progressed_sign(
+    prog_sign_idx, prog_note, _ = compute_progressed_sign(
         natal_chart[target_planet],
         target_planet,
         age_years,
@@ -989,7 +1007,6 @@ def format_summary_txt(
     fast_scan: dict,
     high_readiness_rows: list[dict],
 ) -> str:
-    """Build a clean plain-text (.txt) reading including >2/4 readiness signs."""
     clean_body = re.sub(r"[*`]", "", summary_md)
     areas = PLANET_LIFE_AREAS.get(focal_planet, [])
     lines = [
@@ -1170,8 +1187,12 @@ with st.sidebar:
     event_time = st.time_input("Transit Time (24h)", value=time(12, 0))
     close_orb = st.slider("Close transit degree orb (°)", 0.5, 10.0, 3.0, 0.5)
     use_degree_adjusted = st.checkbox(
-        "Degree-adjusted orbital progression (Jupiter 12y, Saturn 30y, Nodes custom)",
-        value=True,
+        "Use degree-adjusted macro progression (optional)",
+        value=False,
+        help=(
+            "Unchecked (default): standard BNN whole-sign progression moving forward "
+            "(Jupiter 1y/sign, Saturn 2.5y/sign, Nodes custom; retrograde Jupiter starts in 12th)."
+        ),
     )
     nodal_cycle_years = st.number_input(
         "Rahu & Ketu full cycle (years)",
@@ -1180,7 +1201,6 @@ with st.sidebar:
         value=18.0,
         step=0.05,
         format="%.2f",
-        disabled=not use_degree_adjusted,
         help="18.00 years = 1.50 years per sign (default). Adjust to 18.55 or 18.60 if preferred.",
     )
     lookahead_days = st.slider("Fast-planet scan window (days)", 15, 365, 90, 15)
