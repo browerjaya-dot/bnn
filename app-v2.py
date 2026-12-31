@@ -68,8 +68,8 @@ CLUSTER_MIN_WEIGHT = 50  # Includes Conjunction / Exchange (100%), Trine (75%), 
 ORBITAL_PERIOD_YEARS = {
     "Jupiter": 12.0,
     "Saturn": 30.0,
-    "Rahu": 18.55,
-    "Ketu": 18.55,
+    "Rahu": 18.0,
+    "Ketu": 18.0,
     "Sun": 12.0,
     "Moon": 12.0,
     "Mars": 12.0,
@@ -77,6 +77,7 @@ ORBITAL_PERIOD_YEARS = {
     "Venus": 12.0,
 }
 
+MAJOR_PLANETS = ["Jupiter", "Saturn", "Rahu", "Ketu"]
 FAST_PLANETS_DEFAULT = ["Sun", "Mercury", "Venus", "Mars"]
 
 RELATIVE_HOUSE_THEMES = {
@@ -196,7 +197,6 @@ def get_timezone_finder() -> TimezoneFinder:
 
 @st.cache_data(show_spinner=False, ttl=86400)
 def resolve_city(city_query: str) -> dict | None:
-    """Resolve any city name worldwide to coordinates and IANA timezone."""
     cleaned = city_query.strip()
     if not cleaned:
         return None
@@ -223,7 +223,6 @@ def get_historical_utc_offset(
     target_time: time,
     tz_name: str,
 ) -> float:
-    """Return the exact UTC offset in hours (including historical DST) for a date/time."""
     try:
         tz = ZoneInfo(tz_name)
         dt_local = datetime.combine(target_date, target_time, tzinfo=tz)
@@ -240,7 +239,6 @@ def compute_chart(
     birth_time: time,
     tz_offset_hours: float,
 ) -> dict:
-    """Compute geocentric sidereal planet positions using Lahiri ayanamsha."""
     swe.set_sid_mode(swe.SIDM_LAHIRI, 0, 0)
 
     local_dt = datetime.combine(birth_date, birth_time)
@@ -299,7 +297,6 @@ def format_position_rows(positions: dict) -> list[dict]:
 
 
 def is_parivartana_exchange(positions: dict, planet_a: str, planet_b: str) -> bool:
-    """Return True when planet_a and planet_b occupy each other's ruled signs."""
     if planet_a in ("Rahu", "Ketu") or planet_b in ("Rahu", "Ketu"):
         return False
     sign_a = positions[planet_a]["sign_idx"]
@@ -315,7 +312,6 @@ def should_apply_retro_shift(
     enable_retro_shift: bool,
     shift_nodes: bool,
 ) -> bool:
-    """Apply previous-sign shift to retrograde planets; exclude Rahu/Ketu unless enabled."""
     if not enable_retro_shift or not pdata["retro"]:
         return False
     if planet_name in ("Rahu", "Ketu") and not shift_nodes:
@@ -324,7 +320,6 @@ def should_apply_retro_shift(
 
 
 def classify_sign_link(anchor_sign: int, target_sign: int) -> tuple[str, int] | None:
-    """Return (link_label, weight_pct) from anchor_sign to target_sign."""
     diff = (target_sign - anchor_sign) % 12
     if diff == 0:
         return "Conjunction", LINK_WEIGHTS["Conjunction"]
@@ -346,13 +341,6 @@ def analyze_karaka_links(
     shift_nodes: bool = False,
     enable_parivartana: bool = True,
 ) -> dict:
-    """
-    Order planets strictly as:
-      1. 12th sign from target planet (ascending degree)
-      2. Center cluster: target karaka + Conjunction / Parivartana (100%)
-         + Trine (75%) + Opposition (50%) (ascending degree)
-      3. 2nd sign from target planet (ascending degree)
-    """
     anchor = positions[karaka_planet]
     anchor_signs = [(anchor["sign_idx"], "Direct sign")]
     if should_apply_retro_shift(karaka_planet, anchor, enable_retro_shift, shift_nodes):
@@ -486,14 +474,8 @@ def compute_progressed_sign(
     planet_name: str,
     age_years: float,
     use_degree_adjusted: bool = True,
+    nodal_cycle_years: float = 18.0,
 ) -> tuple[int, str]:
-    """
-    Compute the active progressed sign index and human-readable explanation.
-    - Degree-adjusted mode uses full orbital period / 12 per 30 deg sign
-      (Jupiter = 12y -> 1.0y/sign, Saturn = 30y -> 2.5y/sign, Nodes = 18.55y),
-      accounts for remaining degrees in the natal sign, and steps backward
-      for Rahu/Ketu or retrograde natal planets.
-    """
     natal_sign = natal_data["sign_idx"]
     natal_deg = natal_data["degree"]
     is_retro_dir = planet_name in ("Rahu", "Ketu") or natal_data["retro"]
@@ -505,7 +487,11 @@ def compute_progressed_sign(
         idx = (natal_sign + step_dir * steps) % 12
         return idx, f"Progression active (1y/sign, {dir_label}, age {age_years:.1f}y)"
 
-    period = ORBITAL_PERIOD_YEARS.get(planet_name, 12.0)
+    if planet_name in ("Rahu", "Ketu"):
+        period = float(nodal_cycle_years)
+    else:
+        period = ORBITAL_PERIOD_YEARS.get(planet_name, 12.0)
+
     deg_per_year = 360.0 / period
     rem_deg_in_natal = natal_deg if step_dir == -1 else (30.0 - natal_deg)
     years_to_leave_natal = rem_deg_in_natal / deg_per_year
@@ -533,11 +519,8 @@ def build_progression_overview(
     birth_date: date,
     event_date: date,
     use_degree_adjusted: bool = True,
+    nodal_cycle_years: float = 18.0,
 ) -> list[dict]:
-    """
-    Show where every planet has progressed and which whole-sign house is active
-    relative to (1) that planet's own natal sign and (2) natal Jupiter (Lagna/Jiva).
-    """
     age_years = max(0.0, (event_date - birth_date).days / 365.2425)
     jup_sign_idx = natal_chart["Jupiter"]["sign_idx"]
     rows = []
@@ -545,7 +528,11 @@ def build_progression_overview(
     for planet, pdata in natal_chart.items():
         natal_idx = pdata["sign_idx"]
         prog_idx, _ = compute_progressed_sign(
-            pdata, planet, age_years, use_degree_adjusted=use_degree_adjusted
+            pdata,
+            planet,
+            age_years,
+            use_degree_adjusted=use_degree_adjusted,
+            nodal_cycle_years=nodal_cycle_years,
         )
         rel_self_house = ((prog_idx - natal_idx) % 12) + 1
         rel_jup_house = ((prog_idx - jup_sign_idx) % 12) + 1
@@ -557,6 +544,7 @@ def build_progression_overview(
         rows.append(
             {
                 "Planet": planet,
+                "_prog_sign_idx": prog_idx,
                 "Natal Sign": f"{pdata['sign']} ({pdata['degree']:.2f}°)",
                 "Direction": direction,
                 "Progressed Sign": SIGNS[prog_idx],
@@ -569,6 +557,92 @@ def build_progression_overview(
     return rows
 
 
+def build_sign_readiness_table(
+    natal_chart: dict,
+    transit_chart: dict,
+    progression_rows: list[dict],
+    include_moon: bool = False,
+) -> list[dict]:
+    fast_list = (
+        ["Moon"] + FAST_PLANETS_DEFAULT if include_moon else list(FAST_PLANETS_DEFAULT)
+    )
+
+    prog_by_sign: dict[int, list[str]] = {idx: [] for idx in range(12)}
+    for prow in progression_rows:
+        prog_by_sign[prow["_prog_sign_idx"]].append(prow["Planet"])
+
+    rows = []
+    for s_idx, sign_name in enumerate(SIGNS):
+        major_hits = []
+        for mp in MAJOR_PLANETS:
+            mp_sign = transit_chart[mp]["sign_idx"]
+            diff = (s_idx - mp_sign) % 12
+            if diff == 0:
+                major_hits.append(f"{mp} (in sign)")
+            elif diff in (4, 8):
+                rel = "5th" if diff == 4 else "9th"
+                major_hits.append(f"{mp} ({rel} trine)")
+
+        prog_hits = prog_by_sign[s_idx]
+
+        fast_occupants = []
+        for fp in fast_list:
+            if transit_chart[fp]["sign_idx"] == s_idx:
+                fast_occupants.append((transit_chart[fp]["degree"], fp))
+        fast_occupants.sort(key=lambda item: item[0])
+        fast_hits = [f"{fp} ({deg:.2f}°)" for deg, fp in fast_occupants]
+
+        natal_occupants = []
+        for np_name, np_data in natal_chart.items():
+            if np_data["sign_idx"] == s_idx:
+                natal_occupants.append((np_data["degree"], np_name))
+        natal_occupants.sort(key=lambda item: item[0])
+        degree_sequence = " → ".join(
+            f"{np_name} ({deg:.2f}°: {PLANET_PLAIN_THEMES[np_name].split(',')[0]})"
+            for deg, np_name in natal_occupants
+        )
+
+        score = (
+            (1 if major_hits else 0)
+            + (1 if prog_hits else 0)
+            + (1 if fast_hits else 0)
+            + (1 if natal_occupants else 0)
+        )
+        lead_deg = natal_occupants[0][0] if natal_occupants else 99.0
+
+        rows.append(
+            {
+                "_score": score,
+                "_major_count": len(major_hits),
+                "_lead_deg": lead_deg,
+                "Status": "HIGH (>2/4)" if score > 2 else "Watch",
+                "Sign": sign_name,
+                "Readiness": f"{score}/4",
+                "Major Trines / Transit (1-5-9)": (
+                    ", ".join(major_hits) if major_hits else "—"
+                ),
+                "Progressed Planets": ", ".join(prog_hits) if prog_hits else "—",
+                "Fast Planets in Sign": ", ".join(fast_hits) if fast_hits else "—",
+                "Natal Degree-Wise Event Order (0° → 30°)": (
+                    degree_sequence if degree_sequence else "Empty sign"
+                ),
+            }
+        )
+
+    rows.sort(
+        key=lambda r: (
+            -r["_score"],
+            -r["_major_count"],
+            r["_lead_deg"],
+            SIGNS.index(r["Sign"]),
+        )
+    )
+    return [
+        {k: v for k, v in r.items() if not k.startswith("_")}
+        for r in rows
+    ]
+
+
 def compute_impacted_signs(
     natal_chart: dict,
     transit_chart: dict,
@@ -577,21 +651,15 @@ def compute_impacted_signs(
     event_date: date,
     close_orb_deg: float = 3.0,
     use_degree_adjusted: bool = True,
+    nodal_cycle_years: float = 18.0,
 ) -> list[dict]:
-    """
-    Identify signs impacted by the selected target planet via:
-      1. Degree-adjusted orbital progression (with retrograde/node direction)
-      2. Direct transit (target planet currently transiting the sign)
-      3. Transit trine (5th or 9th sign from the transiting target planet)
-      4. Close transit orb to natal planets occupying that sign
-      5. Jupiter + Saturn double-transit confirmation tag on the sign
-    """
     age_years = max(0.0, (event_date - birth_date).days / 365.2425)
     prog_sign_idx, prog_note = compute_progressed_sign(
         natal_chart[target_planet],
         target_planet,
         age_years,
         use_degree_adjusted=use_degree_adjusted,
+        nodal_cycle_years=nodal_cycle_years,
     )
 
     t_data = transit_chart[target_planet]
@@ -623,15 +691,18 @@ def compute_impacted_signs(
         for p_name, p_data in natal_chart.items():
             if p_data["sign_idx"] != s_idx:
                 continue
-            occupants.append(f"{p_name} ({p_data['degree']:.2f}°)")
+            occupants.append((p_data["degree"], f"{p_name} ({p_data['degree']:.2f}°)"))
             deg_gap = abs(p_data["degree"] - t_deg)
             if deg_gap <= close_orb_deg:
-                close_hits.append(f"{p_name} (Δ {deg_gap:.2f}°)")
+                close_hits.append((p_data["degree"], f"{p_name} (Δ {deg_gap:.2f}°)"))
+
+        occupants.sort(key=lambda item: item[0])
+        close_hits.sort(key=lambda item: item[0])
 
         if close_hits:
             triggers.append(
                 f"Close to transit {target_planet} {t_deg:.2f}° (≤ {close_orb_deg:.1f}°): "
-                + ", ".join(close_hits)
+                + ", ".join(label for _, label in close_hits)
             )
 
         if triggers:
@@ -644,7 +715,11 @@ def compute_impacted_signs(
                     "Trigger Count": len(triggers),
                     "Double Transit": double_flag,
                     "Activation Reasons": " | ".join(triggers),
-                    "Natal Planets in Sign": ", ".join(occupants) if occupants else "Empty",
+                    "Natal Planets (Ascending °)": (
+                        " → ".join(label for _, label in occupants)
+                        if occupants
+                        else "Empty"
+                    ),
                 }
             )
 
@@ -667,21 +742,18 @@ def scan_fast_planet_triggers(
     include_moon: bool = False,
     close_orb_deg: float = 3.0,
 ) -> dict:
-    """
-    Scan forward day-by-day (12:00 local time) to return:
-      - windows: individual fast-planet trigger date windows
-      - overlaps: date windows where 2+ distinct fast planets simultaneously
-        trigger target_sign_name (transit, 5th/9th trine, or close natal degree)
-    """
     target_idx = SIGNS.index(target_sign_name)
     fast_list = (
         ["Moon"] + FAST_PLANETS_DEFAULT if include_moon else list(FAST_PLANETS_DEFAULT)
     )
-    natal_occupants = [
-        (p_name, p_data["degree"])
-        for p_name, p_data in natal_chart.items()
-        if p_data["sign_idx"] == target_idx
-    ]
+    natal_occupants = sorted(
+        (
+            (p_data["degree"], p_name)
+            for p_name, p_data in natal_chart.items()
+            if p_data["sign_idx"] == target_idx
+        ),
+        key=lambda item: item[0],
+    )
 
     hits_by_key: dict[tuple[str, str], list[date]] = {}
     daily_active: dict[date, dict[str, list[str]]] = {}
@@ -706,7 +778,7 @@ def scan_fast_planet_triggers(
                 day_reasons.append(f"{rel} trine from {SIGNS[fp_sign]}")
 
             if diff in (0, 4, 8):
-                for n_planet, n_deg in natal_occupants:
+                for n_deg, n_planet in natal_occupants:
                     if abs(fp_deg - n_deg) <= close_orb_deg:
                         day_reasons.append(
                             f"Close degree to natal {n_planet} ({n_deg:.2f}°)"
@@ -803,7 +875,6 @@ def scan_fast_planet_triggers(
 
 
 def describe_sign(sign_name: str) -> str:
-    """Return a concise element + modality phrase for a zodiac sign."""
     element, modality, style = SIGN_FLAVOR[sign_name]
     return f"**{element} · {modality}** energy favoring {style}"
 
@@ -818,7 +889,6 @@ def build_plain_english_summary(
     fast_scan: dict,
     lookahead_days: int,
 ) -> str:
-    """Generate a plain-English BNN reading with progressed active house and sign flavor."""
     rows = cluster_result["rows"]
     behind_names = [r["Planet"] for r in rows if r["Zone"].startswith("12th House")]
     center_rows = [
@@ -917,8 +987,9 @@ def format_summary_txt(
     formula: str,
     summary_md: str,
     fast_scan: dict,
+    high_readiness_rows: list[dict],
 ) -> str:
-    """Build a clean plain-text (.txt) reading with affected areas and markdown removed."""
+    """Build a clean plain-text (.txt) reading including >2/4 readiness signs."""
     clean_body = re.sub(r"[*`]", "", summary_md)
     areas = PLANET_LIFE_AREAS.get(focal_planet, [])
     lines = [
@@ -926,11 +997,29 @@ def format_summary_txt(
         f"Target Planet: {focal_planet} | Impacted Sign: {selected_sign}",
         f"Combination: {formula}",
         "-" * 64,
-        f"Key Life Areas Affected ({focal_planet}):",
-        *[f"  * {item}" for item in areas],
-        "",
-        clean_body,
+        "High-Readiness Signs (>2/4 across the 4-Layer BNN Funnel):",
     ]
+    if high_readiness_rows:
+        for hr in high_readiness_rows:
+            lines.append(
+                f"  * {hr['Sign']} ({hr['Readiness']}) | "
+                f"Major: {hr['Major Trines / Transit (1-5-9)']} | "
+                f"Progressed: {hr['Progressed Planets']} | "
+                f"Fast: {hr['Fast Planets in Sign']} | "
+                f"Degree Order (0° -> 30°): {hr['Natal Degree-Wise Event Order (0° → 30°)']}"
+            )
+    else:
+        lines.append("  * None above 2/4 on the selected transit date.")
+
+    lines.extend(
+        [
+            "",
+            f"Key Life Areas Affected ({focal_planet}):",
+            *[f"  * {item}" for item in areas],
+            "",
+            clean_body,
+        ]
+    )
 
     if fast_scan["overlaps"]:
         lines.extend(["", "Flagged 2+ Fast-Planet Overlap Windows:"])
@@ -956,7 +1045,6 @@ def format_windows_csv(
     selected_sign: str,
     fast_scan: dict,
 ) -> str:
-    """Serialize overlap windows (or individual windows if none overlap) to CSV."""
     buf = io.StringIO()
     writer = csv.writer(buf)
     writer.writerow(
@@ -1082,8 +1170,18 @@ with st.sidebar:
     event_time = st.time_input("Transit Time (24h)", value=time(12, 0))
     close_orb = st.slider("Close transit degree orb (°)", 0.5, 10.0, 3.0, 0.5)
     use_degree_adjusted = st.checkbox(
-        "Degree-adjusted orbital progression (Jupiter 12y, Saturn 30y, Nodes 18.55y)",
+        "Degree-adjusted orbital progression (Jupiter 12y, Saturn 30y, Nodes custom)",
         value=True,
+    )
+    nodal_cycle_years = st.number_input(
+        "Rahu & Ketu full cycle (years)",
+        min_value=12.0,
+        max_value=24.0,
+        value=18.0,
+        step=0.05,
+        format="%.2f",
+        disabled=not use_degree_adjusted,
+        help="18.00 years = 1.50 years per sign (default). Adjust to 18.55 or 18.60 if preferred.",
     )
     lookahead_days = st.slider("Fast-planet scan window (days)", 15, 365, 90, 15)
     include_moon = st.checkbox(
@@ -1094,9 +1192,23 @@ transit_tz_offset = get_historical_utc_offset(event_date, event_time, resolved_t
 chart = compute_chart(b_date, b_time, tz_offset)
 transit_chart = compute_chart(event_date, event_time, transit_tz_offset)
 progression_rows = build_progression_overview(
-    chart, b_date, event_date, use_degree_adjusted=use_degree_adjusted
+    chart,
+    b_date,
+    event_date,
+    use_degree_adjusted=use_degree_adjusted,
+    nodal_cycle_years=nodal_cycle_years,
 )
 prog_by_planet = {row["Planet"]: row for row in progression_rows}
+display_prog_rows = [
+    {k: v for k, v in row.items() if not k.startswith("_")}
+    for row in progression_rows
+]
+readiness_rows = build_sign_readiness_table(
+    natal_chart=chart,
+    transit_chart=transit_chart,
+    progression_rows=progression_rows,
+    include_moon=include_moon,
+)
 
 st.caption(
     f"Birth chart: **{b_date.isoformat()} {b_time.strftime('%H:%M:%S')}** "
@@ -1118,9 +1230,31 @@ st.caption(
     "Whole-sign house counted from each planet's own natal sign (1st = natal sign) "
     "and cross-checked against natal Jupiter (Jiva / Lagna reference)."
 )
-st.dataframe(progression_rows, use_container_width=True, hide_index=True)
+st.dataframe(display_prog_rows, use_container_width=True, hide_index=True)
 
-st.subheader("4. Dynamic Karaka Selection, Affected Areas & Clustered Order")
+st.subheader("4. Sign Readiness & Event Ranking (4-Layer BNN Funnel)")
+st.caption(
+    "Scores all 12 signs out of 4: (1) Major planets (Jupiter, Saturn, Rahu, Ketu) occupying or trining 1-5-9, "
+    "(2) Progressed planet in sign, (3) Fast planet moving in sign, and "
+    "(4) Natal planets in sign ordered ascending from 0° to 30°."
+)
+high_ready = [r for r in readiness_rows if r["Status"] == "HIGH (>2/4)"]
+if high_ready:
+    high_badges = " ".join(
+        f":orange-badge[**{r['Sign']}** ({r['Readiness']})]" for r in high_ready
+    )
+    st.warning(f"Signs scoring **above 2/4**: {high_badges}")
+    for hr in high_ready:
+        st.markdown(
+            f"- **{hr['Sign']} ({hr['Readiness']})** — Degree-wise natal sequence: "
+            f"{hr['Natal Degree-Wise Event Order (0° → 30°)']}"
+        )
+else:
+    st.info("No sign scores above 2/4 on the selected transit date.")
+
+st.dataframe(readiness_rows, use_container_width=True, hide_index=True)
+
+st.subheader("5. Dynamic Karaka Selection, Affected Areas & Clustered Order")
 num_slots = st.slider("Number of Karaka dropdowns to compare", min_value=1, max_value=5, value=2)
 default_labels = list(KARAKA_OPTIONS.keys())
 
@@ -1177,6 +1311,7 @@ for i in range(num_slots):
         event_date=event_date,
         close_orb_deg=close_orb,
         use_degree_adjusted=use_degree_adjusted,
+        nodal_cycle_years=nodal_cycle_years,
     )
     if impacted_signs:
         badges = " ".join(
@@ -1225,6 +1360,7 @@ for i in range(num_slots):
                 formula=result["formula"],
                 summary_md=summary_md,
                 fast_scan=fast_scan,
+                high_readiness_rows=high_ready,
             )
             csv_payload = format_windows_csv(
                 focal_planet=focal_planet,
