@@ -200,10 +200,11 @@ def classify_sign_link(anchor_sign: int, target_sign: int) -> tuple[str, int] | 
         return "Trine (1-5-9)", LINK_WEIGHTS["Trine (1-5-9)"]
     if diff == 6:
         return "Opposition (1-7)", LINK_WEIGHTS["Opposition (1-7)"]
-    if diff in (1, 11):
-        return "Neighbor (2/12)", LINK_WEIGHTS["Neighbor (2/12)"]
+    if diff == 11:
+        return "12th House (Behind)", LINK_WEIGHTS["Neighbor (2/12)"]
+    if diff == 1:
+        return "2nd House (Ahead)", LINK_WEIGHTS["Neighbor (2/12)"]
     return None
-
 
 def analyze_karaka_links(
     positions: dict,
@@ -211,11 +212,11 @@ def analyze_karaka_links(
     enable_retro_shift: bool = True,
 ) -> dict:
     """
-    Group linked planets so the main cluster stays intact in the center:
-      - cluster: target karaka + Conjunction (100%) + Trine (75%) + Opposition (50%),
-        sorted in ascending degree order (0.00 deg -> 29.99 deg)
-      - behind: 2/12 Neighbor (25%) planets with degree < focal karaka degree, ascending
-      - ahead:  2/12 Neighbor (25%) planets with degree >= focal karaka degree, ascending
+    Order planets strictly as:
+      1. 12th sign from target planet (ascending degree)
+      2. Center cluster: target karaka + Conjunction (100%) + Trine (75%) + Opposition (50%)
+         (ascending degree)
+      3. 2nd sign from target planet (ascending degree)
     """
     anchor = positions[karaka_planet]
     anchor_signs = [(anchor["sign_idx"], "Direct sign")]
@@ -235,7 +236,8 @@ def analyze_karaka_links(
             "Basis": "Focal planet",
         }
     ]
-    outside_neighbors = []
+    twelfth_wing = []
+    second_wing = []
 
     for planet, pdata in positions.items():
         if planet == karaka_planet:
@@ -253,10 +255,9 @@ def analyze_karaka_links(
                     continue
                 link_type, weight = match
                 if best is None or weight > best["Weight (%)"]:
-                    in_cluster = weight >= CLUSTER_MIN_WEIGHT
                     best = {
                         "_deg_sort": pdata["degree"],
-                        "Zone": "Center Cluster" if in_cluster else "",
+                        "Zone": "",
                         "Planet": planet,
                         "Degree (°)": round(pdata["degree"], 2),
                         "Planet Sign": pdata["sign"],
@@ -270,10 +271,16 @@ def analyze_karaka_links(
             continue
 
         if best["Weight (%)"] >= CLUSTER_MIN_WEIGHT:
+            best["Zone"] = "Center Cluster"
             cluster.append(best)
+        elif best["Link Type"] == "12th House (Behind)":
+            best["Zone"] = "12th House (Before Cluster)"
+            twelfth_wing.append(best)
         else:
-            outside_neighbors.append(best)
+            best["Zone"] = "2nd House (After Cluster)"
+            second_wing.append(best)
 
+    twelfth_wing.sort(key=lambda r: r["_deg_sort"])
     cluster.sort(
         key=lambda r: (
             r["_deg_sort"],
@@ -281,27 +288,30 @@ def analyze_karaka_links(
             0 if r["Planet"] == karaka_planet else 1,
         )
     )
+    second_wing.sort(key=lambda r: r["_deg_sort"])
 
-    behind = []
-    ahead = []
-    for row in outside_neighbors:
-        if row["_deg_sort"] < anchor["degree"]:
-            row["Zone"] = "Behind (2/12 Before Cluster)"
-            behind.append(row)
-        else:
-            row["Zone"] = "Ahead (2/12 After Cluster)"
-            ahead.append(row)
-
-    behind.sort(key=lambda r: r["_deg_sort"])
-    ahead.sort(key=lambda r: r["_deg_sort"])
-
-    ordered_all = behind + cluster + ahead
+    ordered_all = twelfth_wing + cluster + second_wing
     rows = []
     for seq, item in enumerate(ordered_all, start=1):
         clean = {"Seq": seq}
         clean.update({k: v for k, v in item.items() if k != "_deg_sort"})
         rows.append(clean)
 
+    def fmt_node(item: dict) -> str:
+        r_tag = " (R)" if item["Retro"] == "Yes" else ""
+        if item["Link Type"] == "Target Karaka":
+            return f"[{item['Planet']}{r_tag} {item['Degree (°)']:.2f}°]"
+        return f"{item['Planet']}{r_tag} {item['Degree (°)']:.2f}° ({item['Weight (%)']}%)"
+
+    left_str = " → ".join(fmt_node(x) for x in twelfth_wing)
+    center_str = "[ " + " + ".join(fmt_node(x) for x in cluster) + " ]"
+    right_str = " → ".join(fmt_node(x) for x in second_wing)
+
+    parts = [p for p in (left_str, center_str, right_str) if p]
+    return {
+        "formula": "  ⇒  ".join(parts),
+        "rows": rows,
+    }
     def fmt_node(item: dict) -> str:
         r_tag = " (R)" if item["Retro"] == "Yes" else ""
         if item["Link Type"] == "Target Karaka":
