@@ -147,7 +147,7 @@ def compute_chart(
 ) -> dict:
     """Compute sidereal planet positions using Lahiri ayanamsha."""
     swe.set_sid_mode(swe.SIDM_LAHIRI, 0, 0)
-    swe.set_topo(lon, lat, 0)
+
 
     local_dt = datetime.combine(birth_date, birth_time)
     ut_hour = (
@@ -804,20 +804,30 @@ st.caption(
     f"(`UTC{tz_offset:+.2f}`, `{lat:.4f}°, {lon:.4f}°`, `{resolved_tz}`)"
 )
 
-st.subheader("1. Planetary Positions (Lahiri Sidereal)")
-pos_rows = [
-    {
-        "Planet": name,
-        "Sign": data["sign"],
-        "Degree in Sign": f"{data['degree']:.2f}°",
-        "Sidereal Longitude": f"{data['longitude']:.2f}°",
-        "Retrograde": "R" if data["retro"] else "D",
-    }
-    for name, data in chart.items()
-]
-st.dataframe(pos_rows, use_container_width=True, hide_index=True)
+def format_position_rows(positions: dict) -> list[dict]:
+    return [
+        {
+            "Planet": name,
+            "Sign": data["sign"],
+            "Degree in Sign": f"{data['degree']:.2f}°",
+            "Sidereal Longitude": f"{data['longitude']:.2f}°",
+            "Retrograde": "R" if data["retro"] else "D",
+        }
+        for name, data in positions.items()
+    ]
 
-st.subheader("2. Dynamic Karaka Selection & Clustered Degree Order")
+
+st.subheader("1. Natal Planetary Positions (Lahiri Sidereal, Geocentric)")
+st.dataframe(format_position_rows(chart), use_container_width=True, hide_index=True)
+
+st.subheader("2. Transit Planetary Positions (Lahiri Sidereal, Geocentric)")
+st.caption(
+    f"Transit snapshot: **{event_date.isoformat()} {event_time.strftime('%H:%M:%S')}** "
+    f"(`UTC{transit_tz_offset:+.2f}`, `{resolved_tz}`, Mean Node)"
+)
+st.dataframe(format_position_rows(transit_chart), use_container_width=True, hide_index=True)
+
+st.subheader("3. Dynamic Karaka Selection & Clustered Degree Order")
 num_slots = st.slider("Number of Karaka dropdowns to compare", min_value=1, max_value=5, value=2)
 default_labels = list(KARAKA_OPTIONS.keys())
 
