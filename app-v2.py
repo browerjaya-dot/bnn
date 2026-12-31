@@ -16,7 +16,6 @@ SIGNS = [
     "Sagittarius", "Capricorn", "Aquarius", "Pisces",
 ]
 
-# Traditional Vedic/BNN sign rulerships (indexed 0=Aries .. 11=Pisces)
 SIGN_LORDS = [
     "Mars",     # Aries
     "Venus",    # Taurus
@@ -32,7 +31,6 @@ SIGN_LORDS = [
     "Jupiter",  # Pisces
 ]
 
-# Standard sidereal bodies used in BNN (Ketu = Rahu + 180 deg)
 PLANET_IDS = {
     "Sun": swe.SUN,
     "Moon": swe.MOON,
@@ -44,7 +42,6 @@ PLANET_IDS = {
     "Rahu": swe.MEAN_NODE,
 }
 
-# Selectable BNN Karaka presets (each maps to a focal planet)
 KARAKA_OPTIONS = {
     "Native / Self / Wisdom (Jupiter)": "Jupiter",
     "Career / Karma / Profession (Saturn)": "Saturn",
@@ -67,10 +64,10 @@ LINK_WEIGHTS = {
 
 CLUSTER_MIN_WEIGHT = 50  # Includes Conjunction / Exchange (100%), Trine (75%), Opposition (50%)
 
-# Full orbital periods in tropical/sidereal years for degree-adjusted BNN progression
+# Full orbital periods in years for degree-adjusted BNN progression
 ORBITAL_PERIOD_YEARS = {
-    "Jupiter": 11.86,
-    "Saturn": 29.46,
+    "Jupiter": 12.0,
+    "Saturn": 30.0,
     "Rahu": 18.55,
     "Ketu": 18.55,
     "Sun": 12.0,
@@ -82,7 +79,21 @@ ORBITAL_PERIOD_YEARS = {
 
 FAST_PLANETS_DEFAULT = ["Sun", "Mercury", "Venus", "Mars"]
 
-# Core BNN life areas affected when each planet is chosen as focus
+RELATIVE_HOUSE_THEMES = {
+    1: "1st from natal — self-reset, core identity, and direct start of the planet's agenda",
+    2: "2nd from natal — money, resources, family support, and next-step buildup",
+    3: "3rd from natal — initiative, communication, paperwork, skills, and short trips",
+    4: "4th from natal — home, comfort, property, peace of mind, and foundations",
+    5: "5th from natal — creativity, planning, children, learning, and trine flow",
+    6: "6th from natal — daily grind, problem-solving, service, competition, and health routines",
+    7: "7th from natal — partnerships, clients, public dealings, and direct counterweight",
+    8: "8th from natal — sudden shifts, deep research, hidden factors, and transformation",
+    9: "9th from natal — guidance, mentors, long travel, higher study, and trine support",
+    10: "10th from natal — visible action, career milestones, authority, and results",
+    11: "11th from natal — gains, networks, friends, fulfillment, and scaling up",
+    12: "12th from natal — background prep, foreign links, expenses, release, and rest",
+}
+
 PLANET_LIFE_AREAS = {
     "Jupiter": [
         "Self, identity, and overall life direction",
@@ -170,6 +181,14 @@ SIGN_FLAVOR = {
 }
 
 
+def ordinal(n: int) -> str:
+    if 10 <= (n % 100) <= 20:
+        suffix = "th"
+    else:
+        suffix = {1: "st", 2: "nd", 3: "rd"}.get(n % 10, "th")
+    return f"{n}{suffix}"
+
+
 @st.cache_resource
 def get_timezone_finder() -> TimezoneFinder:
     return TimezoneFinder()
@@ -240,7 +259,6 @@ def compute_chart(
         res, _ = swe.calc_ut(jd_ut, pid, flags)
         longitude = res[0] % 360.0
         speed = res[3]
-        # Rahu/Ketu are always retrograde by astronomical motion
         is_retro = True if name == "Rahu" else (speed < 0)
         sign_idx = int(longitude // 30)
         deg_in_sign = longitude % 30.0
@@ -471,9 +489,10 @@ def compute_progressed_sign(
 ) -> tuple[int, str]:
     """
     Compute the active progressed sign index and human-readable explanation.
-    - Degree-adjusted mode uses full orbital period / 12 per 30 deg sign,
-      accounts for remaining degrees in the natal sign (30 - natal_deg),
-      and steps backward for Rahu/Ketu or retrograde natal planets.
+    - Degree-adjusted mode uses full orbital period / 12 per 30 deg sign
+      (Jupiter = 12y -> 1.0y/sign, Saturn = 30y -> 2.5y/sign, Nodes = 18.55y),
+      accounts for remaining degrees in the natal sign, and steps backward
+      for Rahu/Ketu or retrograde natal planets.
     """
     natal_sign = natal_data["sign_idx"]
     natal_deg = natal_data["degree"]
@@ -496,7 +515,7 @@ def compute_progressed_sign(
         idx = natal_sign
         note = (
             f"Degree-adjusted progression in natal sign "
-            f"({period:.2f}y cycle, {years_per_sign:.2f}y/sign, {dir_label})"
+            f"({period:g}y cycle, {years_per_sign:.2f}y/sign, {dir_label})"
         )
     else:
         after_natal = age_years - years_to_leave_natal
@@ -504,9 +523,50 @@ def compute_progressed_sign(
         idx = (natal_sign + step_dir * signs_moved) % 12
         note = (
             f"Degree-adjusted progression active "
-            f"({period:.2f}y cycle, {years_per_sign:.2f}y/sign, {dir_label})"
+            f"({period:g}y cycle, {years_per_sign:.2f}y/sign, {dir_label})"
         )
     return idx, note
+
+
+def build_progression_overview(
+    natal_chart: dict,
+    birth_date: date,
+    event_date: date,
+    use_degree_adjusted: bool = True,
+) -> list[dict]:
+    """
+    Show where every planet has progressed and which whole-sign house is active
+    relative to (1) that planet's own natal sign and (2) natal Jupiter (Lagna/Jiva).
+    """
+    age_years = max(0.0, (event_date - birth_date).days / 365.2425)
+    jup_sign_idx = natal_chart["Jupiter"]["sign_idx"]
+    rows = []
+
+    for planet, pdata in natal_chart.items():
+        natal_idx = pdata["sign_idx"]
+        prog_idx, _ = compute_progressed_sign(
+            pdata, planet, age_years, use_degree_adjusted=use_degree_adjusted
+        )
+        rel_self_house = ((prog_idx - natal_idx) % 12) + 1
+        rel_jup_house = ((prog_idx - jup_sign_idx) % 12) + 1
+        direction = (
+            "Backward (R/Node)"
+            if (planet in ("Rahu", "Ketu") or pdata["retro"])
+            else "Forward (D)"
+        )
+        rows.append(
+            {
+                "Planet": planet,
+                "Natal Sign": f"{pdata['sign']} ({pdata['degree']:.2f}°)",
+                "Direction": direction,
+                "Progressed Sign": SIGNS[prog_idx],
+                "Active House (from Own Natal)": f"{ordinal(rel_self_house)} house",
+                "House from Natal Jupiter": f"{ordinal(rel_jup_house)} house",
+                "Active House Meaning": RELATIVE_HOUSE_THEMES[rel_self_house],
+            }
+        )
+
+    return rows
 
 
 def compute_impacted_signs(
@@ -539,13 +599,13 @@ def compute_impacted_signs(
     t_deg = t_data["degree"]
     t_trines = {(t_sign_idx + 4) % 12, (t_sign_idx + 8) % 12}
 
-    # Jupiter + Saturn double transit (occupying or trining 1-5-9)
     j_sign = transit_chart["Jupiter"]["sign_idx"]
     s_sign = transit_chart["Saturn"]["sign_idx"]
     j_zone = {j_sign, (j_sign + 4) % 12, (j_sign + 8) % 12}
     s_zone = {s_sign, (s_sign + 4) % 12, (s_sign + 8) % 12}
     double_transit_signs = j_zone & s_zone
 
+    natal_anchor_idx = natal_chart[target_planet]["sign_idx"]
     impacted = []
     for s_idx, sign_name in enumerate(SIGNS):
         triggers = []
@@ -575,10 +635,12 @@ def compute_impacted_signs(
             )
 
         if triggers:
+            rel_house = ((s_idx - natal_anchor_idx) % 12) + 1
             double_flag = "Yes (Jupiter + Saturn)" if s_idx in double_transit_signs else "No"
             impacted.append(
                 {
                     "Sign": sign_name,
+                    f"House from Natal {target_planet}": f"{ordinal(rel_house)} house",
                     "Trigger Count": len(triggers),
                     "Double Transit": double_flag,
                     "Activation Reasons": " | ".join(triggers),
@@ -750,12 +812,13 @@ def build_plain_english_summary(
     selected_label: str,
     focal_planet: str,
     focal_data: dict,
+    prog_row: dict,
     cluster_result: dict,
     impacted_row: dict,
     fast_scan: dict,
     lookahead_days: int,
 ) -> str:
-    """Generate a plain-English BNN reading with affected life areas and sign flavor."""
+    """Generate a plain-English BNN reading with progressed active house and sign flavor."""
     rows = cluster_result["rows"]
     behind_names = [r["Planet"] for r in rows if r["Zone"].startswith("12th House")]
     center_rows = [
@@ -772,7 +835,12 @@ def build_plain_english_summary(
     lines = [
         f"**Focus ({karaka_topic}):** `{focal_planet}`{retro_note} sits in "
         f"**{natal_sign}** at **{focal_data['degree']:.2f}°**, pointing to "
-        f"{PLANET_PLAIN_THEMES[focal_planet]}. That sign carries {describe_sign(natal_sign)}."
+        f"{PLANET_PLAIN_THEMES[focal_planet]}. That sign carries {describe_sign(natal_sign)}.",
+        f"**Progressed position & active house:** `{focal_planet}` has progressed to "
+        f"**{prog_row['Progressed Sign']}**, activating the "
+        f"**{prog_row['Active House (from Own Natal)']}** from its own natal sign "
+        f"(and the **{prog_row['House from Natal Jupiter']}** from natal Jupiter) — "
+        f"{prog_row['Active House Meaning']}.",
     ]
 
     if center_rows:
@@ -1014,7 +1082,7 @@ with st.sidebar:
     event_time = st.time_input("Transit Time (24h)", value=time(12, 0))
     close_orb = st.slider("Close transit degree orb (°)", 0.5, 10.0, 3.0, 0.5)
     use_degree_adjusted = st.checkbox(
-        "Degree-adjusted orbital progression (Jupiter 11.86y, Saturn 29.46y, Nodes 18.55y)",
+        "Degree-adjusted orbital progression (Jupiter 12y, Saturn 30y, Nodes 18.55y)",
         value=True,
     )
     lookahead_days = st.slider("Fast-planet scan window (days)", 15, 365, 90, 15)
@@ -1025,6 +1093,10 @@ with st.sidebar:
 transit_tz_offset = get_historical_utc_offset(event_date, event_time, resolved_tz)
 chart = compute_chart(b_date, b_time, tz_offset)
 transit_chart = compute_chart(event_date, event_time, transit_tz_offset)
+progression_rows = build_progression_overview(
+    chart, b_date, event_date, use_degree_adjusted=use_degree_adjusted
+)
+prog_by_planet = {row["Planet"]: row for row in progression_rows}
 
 st.caption(
     f"Birth chart: **{b_date.isoformat()} {b_time.strftime('%H:%M:%S')}** "
@@ -1041,7 +1113,14 @@ st.caption(
 )
 st.dataframe(format_position_rows(transit_chart), use_container_width=True, hide_index=True)
 
-st.subheader("3. Dynamic Karaka Selection, Affected Areas & Clustered Order")
+st.subheader("3. Progressed Planets & Active Whole-Sign Houses")
+st.caption(
+    "Whole-sign house counted from each planet's own natal sign (1st = natal sign) "
+    "and cross-checked against natal Jupiter (Jiva / Lagna reference)."
+)
+st.dataframe(progression_rows, use_container_width=True, hide_index=True)
+
+st.subheader("4. Dynamic Karaka Selection, Affected Areas & Clustered Order")
 num_slots = st.slider("Number of Karaka dropdowns to compare", min_value=1, max_value=5, value=2)
 default_labels = list(KARAKA_OPTIONS.keys())
 
@@ -1054,6 +1133,7 @@ for i in range(num_slots):
     )
     focal_planet = KARAKA_OPTIONS[selected_label]
     focal_data = chart[focal_planet]
+    prog_row = prog_by_planet[focal_planet]
     retro_tag = " (R)" if focal_data["retro"] else ""
     st.markdown(
         f"**{selected_label}** — `{focal_planet}{retro_tag}` in **{focal_data['sign']}** at **{focal_data['degree']:.2f}°**"
@@ -1067,11 +1147,16 @@ for i in range(num_slots):
         enable_parivartana=enable_parivartana,
     )
 
-    # Highlight the life areas affected by the chosen planet + its linked partners
     partner_planets = [
         r["Planet"] for r in result["rows"] if r["Planet"] != focal_planet
     ]
     with st.container(border=True):
+        st.markdown(
+            f"**Active Progressed House for `{focal_planet}`:** "
+            f"**{prog_row['Progressed Sign']}** — **{prog_row['Active House (from Own Natal)']}** "
+            f"(and **{prog_row['House from Natal Jupiter']}** from natal Jupiter)"
+        )
+        st.caption(prog_row["Active House Meaning"])
         st.markdown(f"**Life Areas Affected by `{focal_planet}`**")
         for area in PLANET_LIFE_AREAS[focal_planet]:
             st.markdown(f"- {area}")
@@ -1123,6 +1208,7 @@ for i in range(num_slots):
             selected_label=selected_label,
             focal_planet=focal_planet,
             focal_data=focal_data,
+            prog_row=prog_row,
             cluster_result=result,
             impacted_row=selected_impact_row,
             fast_scan=fast_scan,
