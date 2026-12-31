@@ -16,6 +16,22 @@ SIGNS = [
     "Sagittarius", "Capricorn", "Aquarius", "Pisces",
 ]
 
+# Traditional Vedic/BNN sign rulerships (indexed 0=Aries .. 11=Pisces)
+SIGN_LORDS = [
+    "Mars",     # Aries
+    "Venus",    # Taurus
+    "Mercury",  # Gemini
+    "Moon",     # Cancer
+    "Sun",      # Leo
+    "Mercury",  # Virgo
+    "Venus",    # Libra
+    "Mars",     # Scorpio
+    "Jupiter",  # Sagittarius
+    "Saturn",   # Capricorn
+    "Saturn",   # Aquarius
+    "Jupiter",  # Pisces
+]
+
 # Standard sidereal bodies used in BNN (Ketu = Rahu + 180 deg)
 PLANET_IDS = {
     "Sun": swe.SUN,
@@ -43,26 +59,86 @@ KARAKA_OPTIONS = {
 
 LINK_WEIGHTS = {
     "Conjunction": 100,
+    "Sign Exchange (Parivartana)": 100,
     "Trine (1-5-9)": 75,
     "Opposition (1-7)": 50,
     "Neighbor (2/12)": 25,
 }
 
-CLUSTER_MIN_WEIGHT = 50  # Includes Conjunction (100%), Trine (75%), Opposition (50%)
+CLUSTER_MIN_WEIGHT = 50  # Includes Conjunction / Exchange (100%), Trine (75%), Opposition (50%)
 
-PROGRESSION_YEARS_PER_SIGN = {
-    "Jupiter": 1.0,
-    "Saturn": 2.5,
-    "Rahu": 1.5,
-    "Ketu": 1.5,
-    "Sun": 1.0,
-    "Moon": 1.0,
-    "Mars": 1.0,
-    "Mercury": 1.0,
-    "Venus": 1.0,
+# Full orbital periods in tropical/sidereal years for degree-adjusted BNN progression
+ORBITAL_PERIOD_YEARS = {
+    "Jupiter": 11.86,
+    "Saturn": 29.46,
+    "Rahu": 18.55,
+    "Ketu": 18.55,
+    "Sun": 12.0,
+    "Moon": 12.0,
+    "Mars": 12.0,
+    "Mercury": 12.0,
+    "Venus": 12.0,
 }
 
 FAST_PLANETS_DEFAULT = ["Sun", "Mercury", "Venus", "Mars"]
+
+# Core BNN life areas affected when each planet is chosen as focus
+PLANET_LIFE_AREAS = {
+    "Jupiter": [
+        "Self, identity, and overall life direction",
+        "Wisdom, mentors, higher learning, and dharma",
+        "Children, growth opportunities, and reputation",
+        "Legal/advisory judgment and ethical choices",
+    ],
+    "Saturn": [
+        "Career, profession, livelihood, and daily work",
+        "Long-term duties, discipline, and karmic obligations",
+        "Senior staff, labor, service roles, and delays/tests",
+        "Organizational structure and endurance",
+    ],
+    "Venus": [
+        "Wife/spouse harmony, love, and partnerships",
+        "Liquid wealth, savings, luxury, and comforts",
+        "Vehicles, arts, design, hospitality, and lifestyle",
+        "Recovery, diplomacy, and protective grace (Sanjivani)",
+    ],
+    "Mars": [
+        "Husband/partner drive, courage, and stamina",
+        "Land, real estate, construction, and fixed property",
+        "Brothers, teammates, competition, and engineering",
+        "Surgery, tools, conflict, and decisive execution",
+    ],
+    "Sun": [
+        "Father, authority figures, and government dealings",
+        "Status, visibility, promotion, and leadership",
+        "Vitality, confidence, and core purpose",
+        "Public institutions and executive roles",
+    ],
+    "Moon": [
+        "Mother, emotional peace, and mental state",
+        "Home environment, relocation, and short travel",
+        "Public-facing work, liquids, food, and care",
+        "Fluctuations, adaptability, and intuition",
+    ],
+    "Mercury": [
+        "Education, exams, analytical skill, and writing",
+        "Business, trade, contracts, and documentation",
+        "Speech, communication, media, and friends",
+        "Maternal relatives, accounting, and tech systems",
+    ],
+    "Rahu": [
+        "Foreign travel, overseas links, and distant relocation",
+        "Sudden breakthroughs, unconventional paths, and scale",
+        "Technology, mass media, research, and speculation",
+        "Paternal grandfather and cross-cultural networks",
+    ],
+    "Ketu": [
+        "Spirituality, detachment, meditation, and closure",
+        "Deep research, coding, occult study, and precision",
+        "Breaks, endings, minimalism, and liberation",
+        "Maternal grandfather and behind-the-scenes work",
+    ],
+}
 
 PLANET_PLAIN_THEMES = {
     "Jupiter": "wisdom, guidance, growth, and the native's core direction",
@@ -75,6 +151,8 @@ PLANET_PLAIN_THEMES = {
     "Rahu": "foreign links, sudden turns, and unconventional paths",
     "Ketu": "detachment, inner focus, research, and sudden closure",
 }
+
+NATURAL_BENEFICS = {"Jupiter", "Venus", "Mercury", "Moon"}
 
 SIGN_FLAVOR = {
     "Aries": ("Fire", "Movable", "fast starts, bold initiative, and direct action"),
@@ -162,7 +240,7 @@ def compute_chart(
         res, _ = swe.calc_ut(jd_ut, pid, flags)
         longitude = res[0] % 360.0
         speed = res[3]
-        # Rahu/Ketu are always treated as retrograde in Nadi rules
+        # Rahu/Ketu are always retrograde by astronomical motion
         is_retro = True if name == "Rahu" else (speed < 0)
         sign_idx = int(longitude // 30)
         deg_in_sign = longitude % 30.0
@@ -193,12 +271,38 @@ def format_position_rows(positions: dict) -> list[dict]:
         {
             "Planet": name,
             "Sign": data["sign"],
+            "Sign Lord": SIGN_LORDS[data["sign_idx"]],
             "Degree in Sign": f"{data['degree']:.2f}°",
             "Sidereal Longitude": f"{data['longitude']:.2f}°",
             "Retrograde": "R" if data["retro"] else "D",
         }
         for name, data in positions.items()
     ]
+
+
+def is_parivartana_exchange(positions: dict, planet_a: str, planet_b: str) -> bool:
+    """Return True when planet_a and planet_b occupy each other's ruled signs."""
+    if planet_a in ("Rahu", "Ketu") or planet_b in ("Rahu", "Ketu"):
+        return False
+    sign_a = positions[planet_a]["sign_idx"]
+    sign_b = positions[planet_b]["sign_idx"]
+    if sign_a == sign_b:
+        return False
+    return SIGN_LORDS[sign_a] == planet_b and SIGN_LORDS[sign_b] == planet_a
+
+
+def should_apply_retro_shift(
+    planet_name: str,
+    pdata: dict,
+    enable_retro_shift: bool,
+    shift_nodes: bool,
+) -> bool:
+    """Apply previous-sign shift to retrograde planets; exclude Rahu/Ketu unless enabled."""
+    if not enable_retro_shift or not pdata["retro"]:
+        return False
+    if planet_name in ("Rahu", "Ketu") and not shift_nodes:
+        return False
+    return True
 
 
 def classify_sign_link(anchor_sign: int, target_sign: int) -> tuple[str, int] | None:
@@ -221,17 +325,19 @@ def analyze_karaka_links(
     positions: dict,
     karaka_planet: str,
     enable_retro_shift: bool = True,
+    shift_nodes: bool = False,
+    enable_parivartana: bool = True,
 ) -> dict:
     """
     Order planets strictly as:
       1. 12th sign from target planet (ascending degree)
-      2. Center cluster: target karaka + Conjunction (100%) + Trine (75%) + Opposition (50%)
-         (ascending degree)
+      2. Center cluster: target karaka + Conjunction / Parivartana (100%)
+         + Trine (75%) + Opposition (50%) (ascending degree)
       3. 2nd sign from target planet (ascending degree)
     """
     anchor = positions[karaka_planet]
     anchor_signs = [(anchor["sign_idx"], "Direct sign")]
-    if enable_retro_shift and anchor["retro"]:
+    if should_apply_retro_shift(karaka_planet, anchor, enable_retro_shift, shift_nodes):
         anchor_signs.append(((anchor["sign_idx"] - 1) % 12, "Retrograde previous sign"))
 
     cluster = [
@@ -244,6 +350,7 @@ def analyze_karaka_links(
             "Retro": "Yes" if anchor["retro"] else "No",
             "Link Type": "Target Karaka",
             "Weight (%)": 100,
+            "Support / Buffer": "Focal planet",
             "Basis": "Focal planet",
         }
     ]
@@ -254,29 +361,59 @@ def analyze_karaka_links(
         if planet == karaka_planet:
             continue
 
-        target_signs = [(pdata["sign_idx"], "Natal sign")]
-        if enable_retro_shift and pdata["retro"]:
-            target_signs.append(((pdata["sign_idx"] - 1) % 12, "Retrograde previous sign"))
-
         best = None
-        for a_sign, a_mode in anchor_signs:
-            for t_sign, t_mode in target_signs:
-                match = classify_sign_link(a_sign, t_sign)
-                if match is None:
-                    continue
-                link_type, weight = match
-                if best is None or weight > best["Weight (%)"]:
-                    best = {
-                        "_deg_sort": pdata["degree"],
-                        "Zone": "",
-                        "Planet": planet,
-                        "Degree (°)": round(pdata["degree"], 2),
-                        "Planet Sign": pdata["sign"],
-                        "Retro": "Yes" if pdata["retro"] else "No",
-                        "Link Type": link_type,
-                        "Weight (%)": weight,
-                        "Basis": f"{a_mode} -> {t_mode}",
-                    }
+        if enable_parivartana and is_parivartana_exchange(positions, karaka_planet, planet):
+            best = {
+                "_deg_sort": pdata["degree"],
+                "Zone": "Center Cluster",
+                "Planet": planet,
+                "Degree (°)": round(pdata["degree"], 2),
+                "Planet Sign": pdata["sign"],
+                "Retro": "Yes" if pdata["retro"] else "No",
+                "Link Type": "Sign Exchange (Parivartana)",
+                "Weight (%)": LINK_WEIGHTS["Sign Exchange (Parivartana)"],
+                "Support / Buffer": (
+                    "Venus buffer (Sanjivani)"
+                    if planet == "Venus"
+                    else ("Benefic support" if planet in NATURAL_BENEFICS else "Karmic / intense")
+                ),
+                "Basis": (
+                    f"{karaka_planet} in {anchor['sign']} (lord {planet}) <-> "
+                    f"{planet} in {pdata['sign']} (lord {karaka_planet})"
+                ),
+            }
+        else:
+            target_signs = [(pdata["sign_idx"], "Natal sign")]
+            if should_apply_retro_shift(planet, pdata, enable_retro_shift, shift_nodes):
+                target_signs.append(((pdata["sign_idx"] - 1) % 12, "Retrograde previous sign"))
+
+            for a_sign, a_mode in anchor_signs:
+                for t_sign, t_mode in target_signs:
+                    match = classify_sign_link(a_sign, t_sign)
+                    if match is None:
+                        continue
+                    link_type, weight = match
+                    if best is None or weight > best["Weight (%)"]:
+                        best = {
+                            "_deg_sort": pdata["degree"],
+                            "Zone": "",
+                            "Planet": planet,
+                            "Degree (°)": round(pdata["degree"], 2),
+                            "Planet Sign": pdata["sign"],
+                            "Retro": "Yes" if pdata["retro"] else "No",
+                            "Link Type": link_type,
+                            "Weight (%)": weight,
+                            "Support / Buffer": (
+                                "Venus buffer (Sanjivani)"
+                                if planet == "Venus"
+                                else (
+                                    "Benefic support"
+                                    if planet in NATURAL_BENEFICS
+                                    else "Karmic / intense"
+                                )
+                            ),
+                            "Basis": f"{a_mode} -> {t_mode}",
+                        }
 
         if best is None:
             continue
@@ -312,7 +449,8 @@ def analyze_karaka_links(
         r_tag = " (R)" if item["Retro"] == "Yes" else ""
         if item["Link Type"] == "Target Karaka":
             return f"[{item['Planet']}{r_tag} {item['Degree (°)']:.2f}°]"
-        return f"{item['Planet']}{r_tag} {item['Degree (°)']:.2f}° ({item['Weight (%)']}%)"
+        ex_tag = " Exch" if item["Link Type"] == "Sign Exchange (Parivartana)" else ""
+        return f"{item['Planet']}{r_tag} {item['Degree (°)']:.2f}° ({item['Weight (%)']}%{ex_tag})"
 
     left_str = " → ".join(fmt_node(x) for x in twelfth_wing)
     center_str = "[ " + " + ".join(fmt_node(x) for x in cluster) + " ]"
@@ -325,6 +463,52 @@ def analyze_karaka_links(
     }
 
 
+def compute_progressed_sign(
+    natal_data: dict,
+    planet_name: str,
+    age_years: float,
+    use_degree_adjusted: bool = True,
+) -> tuple[int, str]:
+    """
+    Compute the active progressed sign index and human-readable explanation.
+    - Degree-adjusted mode uses full orbital period / 12 per 30 deg sign,
+      accounts for remaining degrees in the natal sign (30 - natal_deg),
+      and steps backward for Rahu/Ketu or retrograde natal planets.
+    """
+    natal_sign = natal_data["sign_idx"]
+    natal_deg = natal_data["degree"]
+    is_retro_dir = planet_name in ("Rahu", "Ketu") or natal_data["retro"]
+    step_dir = -1 if is_retro_dir else 1
+    dir_label = "backward (retrograde/node)" if step_dir == -1 else "forward (direct)"
+
+    if not use_degree_adjusted:
+        steps = int(age_years // 1.0)
+        idx = (natal_sign + step_dir * steps) % 12
+        return idx, f"Progression active (1y/sign, {dir_label}, age {age_years:.1f}y)"
+
+    period = ORBITAL_PERIOD_YEARS.get(planet_name, 12.0)
+    deg_per_year = 360.0 / period
+    rem_deg_in_natal = natal_deg if step_dir == -1 else (30.0 - natal_deg)
+    years_to_leave_natal = rem_deg_in_natal / deg_per_year
+    years_per_sign = period / 12.0
+
+    if age_years < years_to_leave_natal:
+        idx = natal_sign
+        note = (
+            f"Degree-adjusted progression in natal sign "
+            f"({period:.2f}y cycle, {years_per_sign:.2f}y/sign, {dir_label})"
+        )
+    else:
+        after_natal = age_years - years_to_leave_natal
+        signs_moved = 1 + int(after_natal // years_per_sign)
+        idx = (natal_sign + step_dir * signs_moved) % 12
+        note = (
+            f"Degree-adjusted progression active "
+            f"({period:.2f}y cycle, {years_per_sign:.2f}y/sign, {dir_label})"
+        )
+    return idx, note
+
+
 def compute_impacted_signs(
     natal_chart: dict,
     transit_chart: dict,
@@ -332,38 +516,42 @@ def compute_impacted_signs(
     birth_date: date,
     event_date: date,
     close_orb_deg: float = 3.0,
-    use_custom_bnn_cycles: bool = False,
+    use_degree_adjusted: bool = True,
 ) -> list[dict]:
     """
-    Identify and highlight signs impacted by the selected target planet via:
-      1. Progression activation (1 sign/year default, or planet-specific BNN cycle)
+    Identify signs impacted by the selected target planet via:
+      1. Degree-adjusted orbital progression (with retrograde/node direction)
       2. Direct transit (target planet currently transiting the sign)
       3. Transit trine (5th or 9th sign from the transiting target planet)
       4. Close transit orb to natal planets occupying that sign
+      5. Jupiter + Saturn double-transit confirmation tag on the sign
     """
     age_years = max(0.0, (event_date - birth_date).days / 365.2425)
-    years_per_sign = (
-        PROGRESSION_YEARS_PER_SIGN.get(target_planet, 1.0)
-        if use_custom_bnn_cycles
-        else 1.0
+    prog_sign_idx, prog_note = compute_progressed_sign(
+        natal_chart[target_planet],
+        target_planet,
+        age_years,
+        use_degree_adjusted=use_degree_adjusted,
     )
-    prog_steps = int(age_years // years_per_sign)
-    natal_sign_idx = natal_chart[target_planet]["sign_idx"]
-    prog_sign_idx = (natal_sign_idx + prog_steps) % 12
 
     t_data = transit_chart[target_planet]
     t_sign_idx = t_data["sign_idx"]
     t_deg = t_data["degree"]
     t_trines = {(t_sign_idx + 4) % 12, (t_sign_idx + 8) % 12}
 
+    # Jupiter + Saturn double transit (occupying or trining 1-5-9)
+    j_sign = transit_chart["Jupiter"]["sign_idx"]
+    s_sign = transit_chart["Saturn"]["sign_idx"]
+    j_zone = {j_sign, (j_sign + 4) % 12, (j_sign + 8) % 12}
+    s_zone = {s_sign, (s_sign + 4) % 12, (s_sign + 8) % 12}
+    double_transit_signs = j_zone & s_zone
+
     impacted = []
     for s_idx, sign_name in enumerate(SIGNS):
         triggers = []
 
         if s_idx == prog_sign_idx:
-            triggers.append(
-                f"Progression active (age {age_years:.1f}y, {years_per_sign:g}y/sign)"
-            )
+            triggers.append(prog_note)
         if s_idx == t_sign_idx:
             triggers.append(f"Transit occupying sign ({t_deg:.2f}°)")
         if s_idx in t_trines:
@@ -387,16 +575,24 @@ def compute_impacted_signs(
             )
 
         if triggers:
+            double_flag = "Yes (Jupiter + Saturn)" if s_idx in double_transit_signs else "No"
             impacted.append(
                 {
                     "Sign": sign_name,
                     "Trigger Count": len(triggers),
+                    "Double Transit": double_flag,
                     "Activation Reasons": " | ".join(triggers),
                     "Natal Planets in Sign": ", ".join(occupants) if occupants else "Empty",
                 }
             )
 
-    impacted.sort(key=lambda r: (-r["Trigger Count"], SIGNS.index(r["Sign"])))
+    impacted.sort(
+        key=lambda r: (
+            -r["Trigger Count"],
+            0 if r["Double Transit"].startswith("Yes") else 1,
+            SIGNS.index(r["Sign"]),
+        )
+    )
     return impacted
 
 
@@ -559,11 +755,11 @@ def build_plain_english_summary(
     fast_scan: dict,
     lookahead_days: int,
 ) -> str:
-    """Generate a plain-English BNN reading with sign element and modality flavor."""
+    """Generate a plain-English BNN reading with affected life areas and sign flavor."""
     rows = cluster_result["rows"]
     behind_names = [r["Planet"] for r in rows if r["Zone"].startswith("12th House")]
-    center_names = [
-        r["Planet"]
+    center_rows = [
+        r
         for r in rows
         if r["Zone"] == "Center Cluster" and r["Planet"] != focal_planet
     ]
@@ -579,17 +775,19 @@ def build_plain_english_summary(
         f"{PLANET_PLAIN_THEMES[focal_planet]}. That sign carries {describe_sign(natal_sign)}."
     ]
 
-    if center_names:
+    if center_rows:
         themes = "; ".join(
-            f"**{p}** ({PLANET_PLAIN_THEMES[p]})" for p in center_names
+            f"**{r['Planet']}** ({'Sign Exchange · ' if r['Link Type'] == 'Sign Exchange (Parivartana)' else ''}"
+            f"{PLANET_PLAIN_THEMES[r['Planet']]})"
+            for r in center_rows
         )
         lines.append(
-            f"**Core cluster (100% / 75% / 50%, ascending degree):** `{focal_planet}` "
-            f"works directly with {themes}."
+            f"**Core cluster (100% Conjunction/Exchange · 75% Trine · 50% Opposition, ascending degree):** "
+            f"`{focal_planet}` works directly with {themes}."
         )
     else:
         lines.append(
-            f"**Core cluster:** `{focal_planet}` has no conjunction, trine, or 1/7 "
+            f"**Core cluster:** `{focal_planet}` has no conjunction, sign exchange, trine, or 1/7 "
             f"opposition partners under the current settings."
         )
 
@@ -606,8 +804,13 @@ def build_plain_english_summary(
         lines.append("**Surrounding 12th/2nd house influences:** " + ", plus ".join(wing_notes) + ".")
 
     sign_name = impacted_row["Sign"]
+    dt_note = (
+        " **Jupiter + Saturn double transit** also confirms this sign."
+        if impacted_row["Double Transit"].startswith("Yes")
+        else ""
+    )
     lines.append(
-        f"**Why {sign_name} is active now:** {impacted_row['Activation Reasons']}. "
+        f"**Why {sign_name} is active now:** {impacted_row['Activation Reasons']}.{dt_note} "
         f"Events playing out through **{sign_name}** express {describe_sign(sign_name)}."
     )
 
@@ -647,13 +850,17 @@ def format_summary_txt(
     summary_md: str,
     fast_scan: dict,
 ) -> str:
-    """Build a clean plain-text (.txt) reading with markdown markers removed."""
+    """Build a clean plain-text (.txt) reading with affected areas and markdown removed."""
     clean_body = re.sub(r"[*`]", "", summary_md)
+    areas = PLANET_LIFE_AREAS.get(focal_planet, [])
     lines = [
         f"BNN Astrology Event Summary — {selected_label}",
         f"Target Planet: {focal_planet} | Impacted Sign: {selected_sign}",
         f"Combination: {formula}",
         "-" * 64,
+        f"Key Life Areas Affected ({focal_planet}):",
+        *[f"  * {item}" for item in areas],
+        "",
         clean_body,
     ]
 
@@ -733,7 +940,9 @@ def format_windows_csv(
 
 
 st.title("Bhrigu Nandi Nadi (BNN) Analyzer")
-st.caption("Sidereal Lahiri Ayanamsha | 12th ⇒ [ Conjunction 100% + Trine 75% + Opposition 50% ] ⇒ 2nd")
+st.caption(
+    "Sidereal Lahiri Ayanamsha | 12th ⇒ [ Conjunction & Exchange 100% + Trine 75% + Opposition 50% ] ⇒ 2nd"
+)
 
 with st.sidebar:
     st.header("Birth Details")
@@ -778,21 +987,35 @@ with st.sidebar:
             format="%.2f",
         )
 
-    enable_retro = st.checkbox("Enable retrograde previous-sign shift", value=True)
+    st.divider()
+    st.header("Cluster & Retrograde Rules")
+    enable_parivartana = st.checkbox(
+        "Include Sign Exchange (Parivartana) at 100%",
+        value=True,
+    )
+    enable_retro = st.checkbox(
+        "Retrograde previous-sign shift (Mars–Saturn)",
+        value=True,
+    )
+    shift_nodes = st.checkbox(
+        "Also shift Rahu & Ketu back one sign",
+        value=False,
+        disabled=not enable_retro,
+    )
 
     st.divider()
     st.header("Transit & Progression")
     event_date = st.date_input(
         "Transit / Event Date",
-        value=date(2026, 12, 31),
+        value=date(2027, 1, 1),
         min_value=date(1900, 1, 1),
         max_value=date(2100, 12, 31),
     )
     event_time = st.time_input("Transit Time (24h)", value=time(12, 0))
     close_orb = st.slider("Close transit degree orb (°)", 0.5, 10.0, 3.0, 0.5)
-    use_bnn_cycles = st.checkbox(
-        "Use planet-specific BNN progression cycles (Saturn 2.5y, Nodes 1.5y)",
-        value=False,
+    use_degree_adjusted = st.checkbox(
+        "Degree-adjusted orbital progression (Jupiter 11.86y, Saturn 29.46y, Nodes 18.55y)",
+        value=True,
     )
     lookahead_days = st.slider("Fast-planet scan window (days)", 15, 365, 90, 15)
     include_moon = st.checkbox(
@@ -818,7 +1041,7 @@ st.caption(
 )
 st.dataframe(format_position_rows(transit_chart), use_container_width=True, hide_index=True)
 
-st.subheader("3. Dynamic Karaka Selection & Clustered Degree Order")
+st.subheader("3. Dynamic Karaka Selection, Affected Areas & Clustered Order")
 num_slots = st.slider("Number of Karaka dropdowns to compare", min_value=1, max_value=5, value=2)
 default_labels = list(KARAKA_OPTIONS.keys())
 
@@ -836,7 +1059,28 @@ for i in range(num_slots):
         f"**{selected_label}** — `{focal_planet}{retro_tag}` in **{focal_data['sign']}** at **{focal_data['degree']:.2f}°**"
     )
 
-    result = analyze_karaka_links(chart, focal_planet, enable_retro_shift=enable_retro)
+    result = analyze_karaka_links(
+        chart,
+        focal_planet,
+        enable_retro_shift=enable_retro,
+        shift_nodes=shift_nodes,
+        enable_parivartana=enable_parivartana,
+    )
+
+    # Highlight the life areas affected by the chosen planet + its linked partners
+    partner_planets = [
+        r["Planet"] for r in result["rows"] if r["Planet"] != focal_planet
+    ]
+    with st.container(border=True):
+        st.markdown(f"**Life Areas Affected by `{focal_planet}`**")
+        for area in PLANET_LIFE_AREAS[focal_planet]:
+            st.markdown(f"- {area}")
+        if partner_planets:
+            blended = ", ".join(
+                f"**{p}** ({PLANET_PLAIN_THEMES[p]})" for p in partner_planets
+            )
+            st.caption(f"Modified by linked planets: {blended}")
+
     st.markdown(f"**Combination:** `{result['formula']}`")
     st.dataframe(result["rows"], use_container_width=True, hide_index=True)
 
@@ -847,7 +1091,7 @@ for i in range(num_slots):
         birth_date=b_date,
         event_date=event_date,
         close_orb_deg=close_orb,
-        use_custom_bnn_cycles=use_bnn_cycles,
+        use_degree_adjusted=use_degree_adjusted,
     )
     if impacted_signs:
         badges = " ".join(
